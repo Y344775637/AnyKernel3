@@ -1,0 +1,168 @@
+name: 内核构建 - houji (可自定义)
+
+# houji = Xiaomi 14 / 23127PN0CC / HyperOS OS4.0.2.0.XNCCNXM
+# 默认参数即已验证可开机的组合：
+#   6.1.157 + OS4.0.2.0 Gerrit 提交 14047afecd8b + 原厂 UTS_RELEASE
+#   SukiSU-Nova(最新 main) + SUSFS + KPM + BBG + NoMount + ZRAM(LZ4KD/LZ4K_OPLUS)
+#   LTO=thin、AVB 按 96MB boot 分区签名、boot.img 可直接 fastboot flash boot
+#
+# 换内核版本时：改 kernel_sublevel / os_patch_level，
+# 并把 kernel_commit_ref / kernel_commit_sha 留空（否则会固定检出 OS4.0.2.0 的提交）。
+
+permissions:
+  contents: write
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_sublevel:
+        description: "内核子版本号（6.1.x 的 x，例如 157）"
+        required: true
+        default: "157"
+      os_patch_level:
+        description: "ACK 分支月份（例如 2025-12）"
+        required: true
+        default: "2025-12"
+      full_kernel_version:
+        description: "完整内核版本（写入 LOCALVERSION，留空=自动生成 -android14-11-g<hash>-ab<随机>-4k）"
+        required: false
+        default: "6.1.157-android14-11-g14047afecd8b-ab16012876"
+      kernel_commit_ref:
+        description: "额外拉取的内核 ref（留空=使用 ACK 分支 HEAD；换版本时请留空）"
+        required: false
+        default: "refs/changes/28/4210628/2"
+      kernel_commit_sha:
+        description: "校验上面的 ref 检出的完整 commit SHA（可留空）"
+        required: false
+        default: "14047afecd8bfcb7685edf2d88bb65bbffa31f25"
+      boot_partition_size_mb:
+        description: "boot 镜像 AVB 分区大小（MB）。houji 为 96"
+        required: true
+        default: "96"
+      ksu_variant:
+        description: "KernelSU 变体"
+        required: true
+        type: choice
+        options:
+          - SukiSU-Nova
+          - BakaSU
+          - FinaSU
+        default: SukiSU-Nova
+      build_channel:
+        description: "管理器通道：最新(HEAD)=内核跟随最新 main，管理器用最新可用 APK；正式(Release)=对齐正式 Release"
+        required: true
+        type: choice
+        options:
+          - "最新 (HEAD)"
+          - "正式 (Release)"
+        default: "最新 (HEAD)"
+      use_kpm:
+        description: "启用 KPM（仅 SukiSU-Nova 支持）"
+        required: true
+        type: boolean
+        default: true
+      use_zram:
+        description: "启用 ZRAM 压缩算法（LZ4KD/LZ4K_OPLUS 等）"
+        required: true
+        type: boolean
+        default: true
+      use_bbg:
+        description: "启用 BBG 基带保护"
+        required: true
+        type: boolean
+        default: true
+      use_nomount:
+        description: "启用 NoMount 挂载元模块（需要刷入配套模块）"
+        required: true
+        type: boolean
+        default: true
+      use_net_enhance:
+        description: "启用网络增强（BBRv3/IPSet/Qdisc/CIFS）"
+        required: true
+        type: boolean
+        default: false
+      use_rekernel:
+        description: "启用 Re-Kernel 驱动"
+        required: false
+        type: boolean
+        default: false
+      cve_2026_43499_patch:
+        description: "应用 CVE-2026-43499 rtmutex 修复"
+        required: false
+        type: boolean
+        default: false
+      droidspaces:
+        description: "Droidspaces 容器支持（槽位）"
+        required: false
+        type: choice
+        options:
+          - "off"
+          - "678"
+          - "123"
+          - "345"
+        default: "off"
+      artifact_upload_mode:
+        description: "产物上传模式"
+        required: true
+        type: choice
+        options:
+          - "上传全部"
+          - "仅上传 AnyKernel3.zip"
+        default: "上传全部"
+
+jobs:
+  get-ksu-manager:
+    uses: ./.github/workflows/get-manager.yml
+    secrets: inherit
+    with:
+      kernelsu_variant: ${{ inputs.ksu_variant }}
+      build_channel: ${{ inputs.build_channel }}
+      ksu_mode: "关闭"
+      use_nomount: ${{ inputs.use_nomount }}
+      use_zram: ${{ inputs.use_zram }}
+      use_bbg: ${{ inputs.use_bbg }}
+      use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_rekernel: ${{ inputs.use_rekernel }}
+      use_kpm: ${{ inputs.use_kpm }}
+      cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
+      droidspaces: ${{ inputs.droidspaces }}
+      droidspaces_ntsync: false
+      artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
+      version: ${{ inputs.full_kernel_version }}
+      build_time: ""
+
+  build-kernel:
+    name: "6.1.${{ inputs.kernel_sublevel }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
+    needs: get-ksu-manager
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      android_version: "android14"
+      kernel_version: "6.1"
+      sub_level: ${{ inputs.kernel_sublevel }}
+      os_patch_level: ${{ inputs.os_patch_level }}
+      kernel_commit_ref: ${{ inputs.kernel_commit_ref }}
+      kernel_commit_sha: ${{ inputs.kernel_commit_sha }}
+      boot_partition_size_mb: ${{ inputs.boot_partition_size_mb }}
+      ksu_variant: ${{ inputs.ksu_variant }}
+      build_channel: ${{ inputs.build_channel }}
+      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit }}
+      ksu_cert_size: ${{ needs.get-ksu-manager.outputs.managerCertSize }}
+      ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.managerCertHash }}
+      version: ${{ inputs.full_kernel_version }}
+      build_time: ""
+      use_zram: ${{ inputs.use_zram }}
+      use_bbg: ${{ inputs.use_bbg }}
+      use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_kpm: ${{ inputs.use_kpm }}
+      use_rekernel: ${{ inputs.use_rekernel }}
+      use_nomount: ${{ inputs.use_nomount }}
+      cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
+      supp_op: false
+      enable_susfs: true
+      ksu_mode: "关闭"
+      droidspaces: ${{ inputs.droidspaces }}
+      droidspaces_ntsync: false
+      artifact_upload_mode: ${{ inputs.artifact_upload_mode }}

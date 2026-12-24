@@ -13,7 +13,7 @@ PATTERNS[bakasu]=$(echo 'UkVQT19OQU1FIDo9IEJha2FTVQ==' | base64 -d | base64)
 PATTERNS[finasu_branch]=$(echo 'QCQoS1NVX1ZFUlNJT05fQlJBTkNIKQ==' | base64 -d | base64)
 PATTERNS[marker]=$(echo 'QmFrYVNV' | base64 -d | base64)
 PATTERNS[finasu_marker]=$(echo 'S1NVX1ZFUlNJT05fQlJBTkNI' | base64 -d | base64)
-BRAND=$(echo 'TGluZ0x1bw==' | base64 -d)
+BRAND=$(echo 'YnVpbHRpbg==' | base64 -d)
 
 apply_bakasu() {
   local kbuild="$KSU_DIR/kernel/Kbuild"
@@ -33,6 +33,10 @@ apply_sukisu() {
   if [ -f "$KSU_DIR/kernel/kbuild-config/version.mk" ]; then
     version_file="$KSU_DIR/kernel/kbuild-config/version.mk"
     version_target="kbuild-config/version.mk"
+  elif [ ! -f "$version_file" ] && [ -f "$KSU_DIR/kernel/Makefile" ]; then
+    # 新 builtin 分支已把版本定义合并回 kernel/Makefile（无 Kbuild / version.mk）
+    version_file="$KSU_DIR/kernel/Makefile"
+    version_target="Makefile"
   fi
   [ -f "$version_file" ] || { echo "::error::未找到 $version_file，SukiSU-Nova 结构可能已变化"; exit 1; }
   sed -i -E "s|^(KSU_VERSION_FULL[[:space:]]*:=.*)\\\$\(call git_branch\)|\1${BRAND}|" "$version_file"
@@ -45,6 +49,13 @@ apply_sukisu() {
   fi
   if [ -n "${SUKISU_RELEASE_TAG:-}" ]; then
     sed -i -E "s|^KSU_RELEASE_VER[[:space:]]*:=.*|KSU_RELEASE_VER := ${SUKISU_RELEASE_TAG}|" "$version_file"
+  fi
+  # 新 builtin 的 kernel/Makefile 按 30000 + main 提交数 - 4001 计算，数值会低于管理器
+  # versionCode；固定为与最新 main 等价的 30000 + 提交数 + 996。
+  if [ "$version_target" = "Makefile" ] && [[ "${SUKISU_MAIN_COMMIT_COUNT:-}" =~ ^[0-9]+$ ]]; then
+    local ksu_ver=$((30000 + SUKISU_MAIN_COMMIT_COUNT + 996))
+    sed -i -E "s|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION := ${ksu_ver}|" "$version_file"
+    echo "SukiSU-Nova builtin: 固定 KSU_VERSION=${ksu_ver}，KSU_VERSION_FULL 后缀=@${BRAND}"
   fi
   git -C "$KSU_DIR" update-index --skip-worktree "kernel/$version_target"
 }

@@ -29,8 +29,8 @@ VERSION="${VERSION%%-*}"
 
 REF="$TAG"
 if [ "$RELEASE_PATH" = "tags/manager-ci" ]; then
-  # 滚动标签和 main 都可能与本次 APK 不同步，优先使用发布说明记录的构建提交。
-  REF=$(jq -r '[(.body // "") | capture("^- Commit: `(?<sha>[0-9a-f]{40})`"; "m").sha][0] // "main"' <<< "$RELEASE")
+  # 内核始终跟随最新 main（manager-ci APK 往往落后几个提交）；管理器继续用最新可用 APK。
+  REF="main"
 fi
 
 # 通过上游 Forgejo API 一次获取目标 ref 的提交 SHA 与累计提交数（无需全量 git clone）
@@ -49,8 +49,11 @@ if [ -z "$COMMIT" ] || ! [[ "${COUNT:-}" =~ ^[0-9]+$ ]]; then
 fi
 ACTUAL_VERSION=$((30000 + COUNT + 996))
 if [ "$VERSION" -ne "$ACTUAL_VERSION" ]; then
-  echo "::error::SukiSU-Nova $TAG 的 APK 版本 $VERSION 与 $REF 对应的版本 $ACTUAL_VERSION 不一致"
-  exit 1
+  if [ "$RELEASE_PATH" = "latest" ]; then
+    echo "::error::SukiSU-Nova $TAG 的 APK 版本 $VERSION 与 $REF 对应的版本 $ACTUAL_VERSION 不一致"
+    exit 1
+  fi
+  echo "::warning::SukiSU-Nova manager-ci APK 版本 $VERSION 落后于 main HEAD 版本 $ACTUAL_VERSION；内核按最新 main 构建"
 fi
 
 mkdir -p manager-artifacts

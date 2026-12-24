@@ -25,6 +25,21 @@ on:
       os_patch_level:
         required: true
         type: string
+      kernel_commit_ref:
+        description: "可选：repo sync 后额外拉取并检出的内核 ref（如 Gerrit refs/changes/28/4210628/2）"
+        required: false
+        type: string
+        default: ""
+      kernel_commit_sha:
+        description: "可选：校验上述 ref 检出的完整 commit SHA"
+        required: false
+        type: string
+        default: ""
+      boot_partition_size_mb:
+        description: "boot 镜像 AVB 分区大小（MB）。默认 64；96MB boot 分区的机型填 96"
+        required: false
+        type: string
+        default: "64"
 
       # ==================== KernelSU 配置 ====================
       ksu_variant:
@@ -379,6 +394,18 @@ jobs:
                 || echo "::warning title=repo sync 完整性守卫::重同步 $PROJECT_DIR 失败，继续构建"
             fi
           done
+
+          if [ -n "${{ inputs.kernel_commit_ref }}" ]; then
+            echo "拉取指定内核提交: ${{ inputs.kernel_commit_ref }}"
+            git -C common fetch --depth=1 https://android.googlesource.com/kernel/common "${{ inputs.kernel_commit_ref }}"
+            git -C common checkout -B target-kernel FETCH_HEAD
+            ACTUAL_SHA="$(git -C common rev-parse HEAD)"
+            echo "common HEAD: $ACTUAL_SHA"
+            if [ -n "${{ inputs.kernel_commit_sha }}" ] && [ "$ACTUAL_SHA" != "${{ inputs.kernel_commit_sha }}" ]; then
+              echo "::error::内核提交校验失败：期望 ${{ inputs.kernel_commit_sha }}，实际 $ACTUAL_SHA"
+              exit 1
+            fi
+          fi
 
           echo "REMOTE_BRANCH=$REMOTE_BRANCH" >> $GITHUB_ENV
 
@@ -2096,15 +2123,15 @@ jobs:
           gzip -n -k -f -9 ./Image > ./Image.gz
 
           $MKBOOTIMG --header_version 4 --kernel Image --output boot.img --ramdisk out/ramdisk --os_version 12.0.0 --os_patch_level "${{ inputs.os_patch_level }}"
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.gz --output boot-gz.img --ramdisk out/ramdisk --os_version 12.0.0 --os_patch_level "${{ inputs.os_patch_level }}"
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot-gz.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-gz.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.lz4 --output boot-lz4.img --ramdisk out/ramdisk --os_version 12.0.0 --os_patch_level "${{ inputs.os_patch_level }}"
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot-lz4.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-lz4.img
 
       - name: 构建 Boot 镜像 (Android 13+)
@@ -2114,15 +2141,15 @@ jobs:
           gzip -n -k -f -9 ./Image > ./Image.gz
 
           $MKBOOTIMG --header_version 4 --kernel Image --output boot.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.gz --output boot-gz.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot-gz.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-gz.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.lz4 --output boot-lz4.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $(( ${{ inputs.boot_partition_size_mb }} * 1024 * 1024 )) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
           cp ./boot-lz4.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-lz4.img
 
       - name: 收集补丁冲突文件
