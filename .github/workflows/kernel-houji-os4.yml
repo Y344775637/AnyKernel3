@@ -1,13 +1,13 @@
 name: 内核构建 - houji (可自定义)
 
 # houji = Xiaomi 14 / 23127PN0CC / HyperOS OS4.0.2.0.XNCCNXM
-# 默认参数即已验证可开机的组合：
-#   6.1.157 + OS4.0.2.0 Gerrit 提交 14047afecd8b + 原厂 UTS_RELEASE
-#   SukiSU-Nova(最新 main) + SUSFS + KPM + BBG + NoMount + ZRAM(LZ4KD/LZ4K_OPLUS)
-#   LTO=thin、AVB 按 96MB boot 分区签名、boot.img 可直接 fastboot flash boot
 #
-# 换内核版本时：改 kernel_sublevel / os_patch_level，
-# 并把 kernel_commit_ref / kernel_commit_sha 留空（否则会固定检出 OS4.0.2.0 的提交）。
+# 默认 "6.1.157 (OS4.0.2.0, 2025-12)" 是当前系统匹配、已验证可开机的组合：
+#   精确 Gerrit 提交 14047afecd8b + 原厂 UTS_RELEASE + 96MB AVB + LTO=thin
+#   SukiSU-Nova(最新 main) + SUSFS + KPM + BBG + NoMount + ZRAM(LZ4KD/LZ4K_OPLUS)
+#
+# 选择其它内核版本（如 6.1.138）时会使用对应 ACK 月份分支、不再钉 Gerrit 提交；
+# 注意：非 6.1.157 的内核与当前 OS4.0.2.0 的 vendor 模块不一定兼容，可能无法开机。
 
 permissions:
   contents: write
@@ -16,26 +16,47 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
+      kernel_preset:
+        description: "内核版本（自动匹配 ACK 月份）"
+        required: true
+        type: choice
+        default: "6.1.157 (OS4.0.2.0, 2025-12)"
+        options:
+          - "6.1.157 (OS4.0.2.0, 2025-12)"
+          - "6.1.195 LTS"
+          - "6.1.182 (2026-12)"
+          - "6.1.176 (2026-09)"
+          - "6.1.172 (2026-06)"
+          - "6.1.162 (2026-03)"
+          - "6.1.145 (2025-09)"
+          - "6.1.141 (2025-07)"
+          - "6.1.138 (2025-06)"
+          - "6.1.134 (2025-05)"
+          - "6.1.128 (2025-03)"
+          - "6.1.124 (2025-02)"
+          - "6.1.118 (2025-01)"
+          - "6.1.112 (2024-11)"
+          - "6.1.99 (2024-10)"
+          - "6.1.93 (2024-09)"
+          - "6.1.90 (2024-08)"
+          - "6.1.84 (2024-07)"
+          - "6.1.78 (2024-06)"
+          - "6.1.68 (2024-03)"
+          - "6.1.57 (2024-01)"
+          - "6.1.25 (2023-10)"
+          - "自定义（使用下面的子版本与月份）"
       kernel_sublevel:
-        description: "内核子版本号（6.1.x 的 x，例如 157）"
-        required: true
-        default: "157"
+        description: "仅“自定义”时使用：6.1.x 的 x（如 138）"
+        required: false
+        default: ""
       os_patch_level:
-        description: "ACK 分支月份（例如 2025-12）"
-        required: true
-        default: "2025-12"
+        description: "仅“自定义”时使用：ACK 月份（如 2025-06）"
+        required: false
+        default: ""
       full_kernel_version:
-        description: "完整内核版本（写入 LOCALVERSION，留空=自动生成 -android14-11-g<hash>-ab<随机>-4k）"
+        description: "完整内核版本（写入 LOCALVERSION；留空=自动生成；6.1.157 默认原厂串）"
         required: false
-        default: "6.1.157-android14-11-g14047afecd8b-ab16012876"
-      kernel_commit_ref:
-        description: "额外拉取的内核 ref（留空=使用 ACK 分支 HEAD；换版本时请留空）"
-        required: false
-        default: "refs/changes/28/4210628/2"
-      kernel_commit_sha:
-        description: "校验上面的 ref 检出的完整 commit SHA（可留空）"
-        required: false
-        default: "14047afecd8bfcb7685edf2d88bb65bbffa31f25"
+        default: ""
       boot_partition_size_mb:
         description: "boot 镜像 AVB 分区大小（MB）。houji 为 96"
         required: true
@@ -50,7 +71,7 @@ on:
           - FinaSU
         default: SukiSU-Nova
       build_channel:
-        description: "管理器通道：最新(HEAD)=内核跟随最新 main，管理器用最新可用 APK；正式(Release)=对齐正式 Release"
+        description: "管理器通道：最新(HEAD)=内核跟随最新 main，管理器用最新可用 APK"
         required: true
         type: choice
         options:
@@ -112,6 +133,68 @@ on:
         default: "上传全部"
 
 jobs:
+  resolve:
+    name: resolve kernel params
+    runs-on: ubuntu-latest
+    outputs:
+      sub_level: ${{ steps.r.outputs.sub_level }}
+      os_patch_level: ${{ steps.r.outputs.os_patch_level }}
+      kernel_commit_ref: ${{ steps.r.outputs.kernel_commit_ref }}
+      kernel_commit_sha: ${{ steps.r.outputs.kernel_commit_sha }}
+      full_version: ${{ steps.r.outputs.full_version }}
+    steps:
+      - id: r
+        env:
+          PRESET: ${{ inputs.kernel_preset }}
+          MANUAL_SUB: ${{ inputs.kernel_sublevel }}
+          MANUAL_MONTH: ${{ inputs.os_patch_level }}
+          FULL_IN: ${{ inputs.full_kernel_version }}
+        run: |
+          set -euo pipefail
+          sub=""; month=""; ref=""; sha=""; full="$FULL_IN"
+          case "$PRESET" in
+            "6.1.157 (OS4.0.2.0, 2025-12)")
+              sub=157; month=2025-12
+              ref="refs/changes/28/4210628/2"; sha="14047afecd8bfcb7685edf2d88bb65bbffa31f25"
+              [ -n "$full" ] || full="6.1.157-android14-11-g14047afecd8b-ab16012876" ;;
+            "6.1.195 LTS")       sub=X;   month=lts ;;
+            "6.1.182 (2026-12)") sub=182; month=2026-12 ;;
+            "6.1.176 (2026-09)") sub=176; month=2026-09 ;;
+            "6.1.172 (2026-06)") sub=172; month=2026-06 ;;
+            "6.1.162 (2026-03)") sub=162; month=2026-03 ;;
+            "6.1.145 (2025-09)") sub=145; month=2025-09 ;;
+            "6.1.141 (2025-07)") sub=141; month=2025-07 ;;
+            "6.1.138 (2025-06)") sub=138; month=2025-06 ;;
+            "6.1.134 (2025-05)") sub=134; month=2025-05 ;;
+            "6.1.128 (2025-03)") sub=128; month=2025-03 ;;
+            "6.1.124 (2025-02)") sub=124; month=2025-02 ;;
+            "6.1.118 (2025-01)") sub=118; month=2025-01 ;;
+            "6.1.112 (2024-11)") sub=112; month=2024-11 ;;
+            "6.1.99 (2024-10)")  sub=99;  month=2024-10 ;;
+            "6.1.93 (2024-09)")  sub=93;  month=2024-09 ;;
+            "6.1.90 (2024-08)")  sub=90;  month=2024-08 ;;
+            "6.1.84 (2024-07)")  sub=84;  month=2024-07 ;;
+            "6.1.78 (2024-06)")  sub=78;  month=2024-06 ;;
+            "6.1.68 (2024-03)")  sub=68;  month=2024-03 ;;
+            "6.1.57 (2024-01)")  sub=57;  month=2024-01 ;;
+            "6.1.25 (2023-10)")  sub=25;  month=2023-10 ;;
+            "自定义（使用下面的子版本与月份）")
+              sub="$MANUAL_SUB"; month="$MANUAL_MONTH" ;;
+            *) echo "::error::未知的内核版本选项: $PRESET"; exit 1 ;;
+          esac
+          if [ -z "$sub" ] || [ -z "$month" ]; then
+            echo "::error::需要选择内核版本，或填写 6.1.x 子版本号与 ACK 月份"
+            exit 1
+          fi
+          {
+            echo "sub_level=$sub"
+            echo "os_patch_level=$month"
+            echo "kernel_commit_ref=$ref"
+            echo "kernel_commit_sha=$sha"
+            echo "full_version=$full"
+          } >> "$GITHUB_OUTPUT"
+          echo "内核版本: 6.1.$sub ($month) commit_ref=${ref:-ACK分支HEAD} localversion=${full:-自动}"
+
   get-ksu-manager:
     uses: ./.github/workflows/get-manager.yml
     secrets: inherit
@@ -133,25 +216,25 @@ jobs:
       build_time: ""
 
   build-kernel:
-    name: "6.1.${{ inputs.kernel_sublevel }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
-    needs: get-ksu-manager
+    name: "6.1.${{ needs.resolve.outputs.sub_level }}-${{ needs.resolve.outputs.os_patch_level }}-${{ inputs.ksu_variant }}"
+    needs: [resolve, get-ksu-manager]
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
     secrets: inherit
     with:
       android_version: "android14"
       kernel_version: "6.1"
-      sub_level: ${{ inputs.kernel_sublevel }}
-      os_patch_level: ${{ inputs.os_patch_level }}
-      kernel_commit_ref: ${{ inputs.kernel_commit_ref }}
-      kernel_commit_sha: ${{ inputs.kernel_commit_sha }}
+      sub_level: ${{ needs.resolve.outputs.sub_level }}
+      os_patch_level: ${{ needs.resolve.outputs.os_patch_level }}
+      kernel_commit_ref: ${{ needs.resolve.outputs.kernel_commit_ref }}
+      kernel_commit_sha: ${{ needs.resolve.outputs.kernel_commit_sha }}
       boot_partition_size_mb: ${{ inputs.boot_partition_size_mb }}
       ksu_variant: ${{ inputs.ksu_variant }}
       build_channel: ${{ inputs.build_channel }}
       ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.managerCertSize }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.managerCertHash }}
-      version: ${{ inputs.full_kernel_version }}
+      version: ${{ needs.resolve.outputs.full_version }}
       build_time: ""
       use_zram: ${{ inputs.use_zram }}
       use_bbg: ${{ inputs.use_bbg }}
